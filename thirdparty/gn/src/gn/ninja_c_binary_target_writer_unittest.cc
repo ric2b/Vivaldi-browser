@@ -2584,7 +2584,7 @@ TEST_F(NinjaCBinaryTargetWriterTest, DependOnModule) {
 include_dirs =
 cflags =
 cflags_cc =
-module_deps = -fmodule-file=obj/blah/liba.a.pcm
+module_deps = -fmodule-file=a=obj/blah/liba.a.pcm
 module_deps_no_self =
 label = //blah$:a
 root_out_dir = withmodules
@@ -2630,8 +2630,8 @@ build obj/blah/liba.a: alink obj/blah/liba.a.o
 include_dirs =
 cflags =
 cflags_cc =
-module_deps = -fmodule-file=obj/blah/liba.a.pcm -fmodule-file=obj/stuff/libb.b.pcm
-module_deps_no_self = -fmodule-file=obj/blah/liba.a.pcm
+module_deps = -fmodule-file=a=obj/blah/liba.a.pcm -fmodule-file=b=obj/stuff/libb.b.pcm
+module_deps_no_self = -fmodule-file=a=obj/blah/liba.a.pcm
 label = //stuff$:b
 root_out_dir = withmodules
 target_out_dir = obj/stuff
@@ -2674,8 +2674,8 @@ build obj/stuff/libb.a: alink obj/stuff/libb.b.o || obj/blah/liba.a
 include_dirs =
 cflags =
 cflags_cc =
-module_deps = -fmodule-file=obj/blah/liba.a.pcm -fmodule-file=obj/stuff/libb.b.pcm -fmodule-file=obj/stuff/libc.c.pcm
-module_deps_no_self = -fmodule-file=obj/blah/liba.a.pcm -fmodule-file=obj/stuff/libb.b.pcm
+module_deps = -fmodule-file=a=obj/blah/liba.a.pcm -fmodule-file=b=obj/stuff/libb.b.pcm -fmodule-file=c=obj/stuff/libc.c.pcm
+module_deps_no_self = -fmodule-file=a=obj/blah/liba.a.pcm -fmodule-file=b=obj/stuff/libb.b.pcm
 label = //things$:c
 root_out_dir = withmodules
 target_out_dir = obj/things
@@ -2714,8 +2714,8 @@ build obj/things/libc.a: alink || obj/stuff/libb.a obj/blah/liba.a
 include_dirs =
 cflags =
 cflags_cc =
-module_deps = -fmodule-file=obj/blah/liba.a.pcm -fmodule-file=obj/stuff/libb.b.pcm
-module_deps_no_self = -fmodule-file=obj/blah/liba.a.pcm -fmodule-file=obj/stuff/libb.b.pcm
+module_deps = -fmodule-file=a=obj/blah/liba.a.pcm -fmodule-file=b=obj/stuff/libb.b.pcm
+module_deps_no_self = -fmodule-file=a=obj/blah/liba.a.pcm -fmodule-file=b=obj/stuff/libb.b.pcm
 label = //zap$:c
 root_out_dir = withmodules
 target_out_dir = obj/zap
@@ -2843,54 +2843,6 @@ TEST_F(NinjaCBinaryTargetWriterTest, Pool) {
       "  output_extension =\n"
       "  output_dir =\n"
       "  pool = foo_pool\n";
-  std::string out_str = out.str();
-  EXPECT_EQ(expected, out_str) << expected << "\n" << out_str;
-}
-
-TEST_F(NinjaCBinaryTargetWriterTest, AsyncNonLinkableDeps) {
-  Err err;
-  TestWithScope setup;
-  BuildSettings* settings = setup.build_settings();
-  settings->set_async_non_linkable_deps(true);
-
-  Target datadep(setup.settings(), Label(SourceDir("//foo/"), "datadep"));
-  datadep.set_output_type(Target::ACTION);
-  datadep.visibility().SetPublic();
-  datadep.SetToolchain(setup.toolchain());
-  ASSERT_TRUE(datadep.OnResolved(&err));
-
-  Target target(setup.settings(), Label(SourceDir("//foo/"), "bar"));
-  target.sources().push_back(SourceFile("//foo/source.cc"));
-  target.set_output_type(Target::EXECUTABLE);
-  target.visibility().SetPublic();
-  target.SetToolchain(setup.toolchain());
-  target.data_deps().push_back(LabelTargetPair(&datadep));
-  ASSERT_TRUE(target.OnResolved(&err));
-
-  std::ostringstream out;
-  NinjaBinaryTargetWriter writer(&target, out);
-  writer.Run();
-
-  const char expected[] =
-      "defines =\n"
-      "include_dirs =\n"
-      "root_out_dir = .\n"
-      "target_gen_dir = gen/foo\n"
-      "target_out_dir = obj/foo\n"
-      "target_output_name = bar\n"
-      "\n"
-      "build obj/foo/bar.source.o: cxx ../../foo/source.cc\n"
-      "  source_file_part = source.cc\n"
-      "  source_name_part = source\n"
-      "\n"
-      "build ./bar: link obj/foo/bar.source.o |@ phony/foo/datadep\n"
-      "  ldflags =\n"
-      "  libs =\n"
-      "  frameworks =\n"
-      "  swiftmodules =\n"
-      "  output_extension =\n"
-      "  output_dir =\n";
-
   std::string out_str = out.str();
   EXPECT_EQ(expected, out_str) << expected << "\n" << out_str;
 }
