@@ -566,6 +566,10 @@ const Target* Target::AsTarget() const {
 }
 
 bool Target::OnResolved(Err* err) {
+  return OnResolvedWithoutChecks(err) && RunChecksAfterResolution(err);
+}
+
+bool Target::OnResolvedWithoutChecks(Err* err) {
   DCHECK(output_type_ != UNKNOWN);
   DCHECK(toolchain_) << "Toolchain should have been set before resolving.";
 
@@ -608,16 +612,6 @@ bool Target::OnResolved(Err* err) {
   if (!SwiftValues::OnTargetResolved(this, err))
     return false;
 
-  if (!CheckSourceSetLanguages(err))
-    return false;
-  if (!CheckVisibility(err))
-    return false;
-  if (!CheckTestonly(err))
-    return false;
-  if (!CheckAssertNoDeps(err))
-    return false;
-  CheckSourcesGenerated();
-
   if (!write_runtime_deps_output_.value().empty())
     g_scheduler->AddWriteRuntimeDepsTarget(this);
 
@@ -627,6 +621,19 @@ bool Target::OnResolved(Err* err) {
         computed_outputs_[0].AsSourceFile(settings()->build_settings()));
   }
 
+  return true;
+}
+
+bool Target::RunChecksAfterResolution(Err* err) {
+  if (!CheckSourceSetLanguages(err))
+    return false;
+  if (!CheckVisibility(err))
+    return false;
+  if (!CheckTestonly(err))
+    return false;
+  if (!CheckAssertNoDeps(err))
+    return false;
+  CheckSourcesGenerated();
   return true;
 }
 
@@ -1384,4 +1391,37 @@ bool Target::GetMetadata(const std::vector<std::string>& keys_to_extract,
   result->insert(result->end(), std::make_move_iterator(current_result.begin()),
                  std::make_move_iterator(current_result.end()));
   return true;
+}
+
+void Target::set_module_type(ModuleType type) {
+  module_type_ = type;
+  switch (type) {
+    case GENERATED_TEXTUAL_MODULEMAP: {
+      auto source_dir =
+          GetBuildDirForTargetAsOutputFile(this, BuildDirType::GEN)
+              .AsSourceDir(settings()->build_settings());
+
+      generated_modulemap_file_ = SourceFile(
+          base::StringPrintf("%s%s.modulemap", source_dir.value().c_str(),
+                             label().name().c_str()));
+      break;
+    }
+    default:
+      break;
+  }
+}
+
+const SourceFile* Target::modulemap_file() const {
+  switch (module_type_) {
+    case GENERATED_TEXTUAL_MODULEMAP:
+      return &generated_modulemap_file_;
+    case EXPLICIT_MODULEMAP:
+      for (const SourceFile& sf : sources_) {
+        if (sf.IsModuleMapType()) {
+          return &sf;
+        }
+      }
+    default:
+      return nullptr;
+  }
 }

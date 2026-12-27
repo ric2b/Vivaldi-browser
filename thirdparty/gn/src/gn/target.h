@@ -59,6 +59,14 @@ class Target : public Item {
     DEPS_LINKED,  // Iterates through all non-data dependencies.
   };
 
+  enum ModuleType {
+    NO_MODULEMAP,
+    EXPLICIT_MODULEMAP,
+    // The target didn't have any public headers, so no modulemap is needed.
+    UNNECESSARY_MODULEMAP,
+    GENERATED_TEXTUAL_MODULEMAP,
+  };
+
   using FileList = std::vector<SourceFile>;
   using StringVector = std::vector<std::string>;
 
@@ -75,7 +83,21 @@ class Target : public Item {
   // Item overrides.
   Target* AsTarget() override;
   const Target* AsTarget() const override;
+
+  // NOTE: This calls OnResolvedWithoutChecks followed by RunChecksAfterResolution.
   bool OnResolved(Err* err) override;
+
+  // Perform all resolution steps except for checks. When this function
+  // returns, the content of the Target instance, as well as all its
+  // standard dependencies (i.e. without validations and gen_deps) are
+  // considered final and immutable. This allows running checks in background
+  // threads while the rest of the resolution algorithm continues in the main
+  // thread.
+  bool OnResolvedWithoutChecks(Err* err);
+
+  // Run checks. This requires OnResolvedWithoutChecks() to have been called
+  // first. This can run in a background thread.
+  bool RunChecksAfterResolution(Err* err);
 
   OutputType output_type() const { return output_type_; }
   void set_output_type(OutputType t) { output_type_ = t; }
@@ -334,6 +356,10 @@ class Target : public Item {
     return assert_no_deps_;
   }
 
+  ModuleType module_type() const { return module_type_; }
+  void set_module_type(ModuleType type);
+  const SourceFile* modulemap_file() const;
+
   // The toolchain is only known once this target is resolved (all if its
   // dependencies are known). They will be null until then. Generally, this can
   // only be used during target writing.
@@ -512,6 +538,9 @@ class Target : public Item {
   bool output_extension_set_ = false;
 
   std::string module_name_override_;
+  ModuleType module_type_ = NO_MODULEMAP;
+  // Only filled if the module type is GENERATED_*
+  SourceFile generated_modulemap_file_;
 
   FileList sources_;
   SourceFileTypeSet source_types_used_;

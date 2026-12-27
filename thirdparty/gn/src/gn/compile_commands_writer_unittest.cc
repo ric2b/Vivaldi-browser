@@ -626,8 +626,8 @@ TEST_F(CompileCommandsTest, ModuleMap) {
       Tool::CreateTool(CTool::kCToolCxxModule);
   TestWithScope::SetCommandForTool(
       "c++ {{source}} {{cflags}} {{cflags_cc}} {{module_deps_no_self}} "
-      "{{defines}} {{include_dirs}} -fmodule-name={{label}} -c -x c++ "
-      "-Xclang -emit-module -o {{output}}",
+      "{{defines}} {{include_dirs}} -fmodule-name={{cc_module_name}} -c "
+      "-x c++ -Xclang -emit-module -o {{output}}",
       cxx_module_tool.get());
   cxx_module_tool->set_outputs(SubstitutionList::MakeForTest(
       "{{source_out_dir}}/{{target_output_name}}.{{source_name_part}}.pcm"));
@@ -640,6 +640,7 @@ TEST_F(CompileCommandsTest, ModuleMap) {
   module_target.visibility().SetPublic();
   module_target.sources().push_back(SourceFile("//foo/foo.modulemap"));
   module_target.source_types_used().Set(SourceFile::SOURCE_MODULEMAP);
+  module_target.set_module_type(Target::EXPLICIT_MODULEMAP);
   module_target.SetToolchain(&module_toolchain);
   ASSERT_TRUE(module_target.OnResolved(&err));
 
@@ -663,9 +664,17 @@ TEST_F(CompileCommandsTest, ModuleMap) {
   const char expected[] =
       "[\r\n"
       "  {\r\n"
+      "    \"file\": \"../../foo/foo.modulemap\",\r\n"
+      "    \"directory\": \"out/Debug\",\r\n"
+      "    \"command\": \"c++ ../../foo/foo.modulemap      "
+      "-fmodule-name=module -c -x c++ -Xclang -emit-module -o  "
+      "withmodules/obj/foo/module.foo.pcm\"\r\n"
+      "  },\r\n"
+      "  {\r\n"
       "    \"file\": \"../../foo/dep.cc\",\r\n"
       "    \"directory\": \"out/Debug\",\r\n"
       "    \"command\": \"c++ ../../foo/dep.cc    "
+      "-fmodule-map-file=../../foo/foo.modulemap "
       "-fmodule-file=module=withmodules/obj/foo/module.foo.pcm   -o  "
       "withmodules/obj/foo/dep.dep.o\"\r\n"
       "  }\r\n"
@@ -674,9 +683,17 @@ TEST_F(CompileCommandsTest, ModuleMap) {
   const char expected[] =
       "[\n"
       "  {\n"
+      "    \"file\": \"../../foo/foo.modulemap\",\n"
+      "    \"directory\": \"out/Debug\",\n"
+      "    \"command\": \"c++ ../../foo/foo.modulemap      "
+      "-fmodule-name=module -c -x c++ -Xclang -emit-module -o  "
+      "withmodules/obj/foo/module.foo.pcm\"\n"
+      "  },\n"
+      "  {\n"
       "    \"file\": \"../../foo/dep.cc\",\n"
       "    \"directory\": \"out/Debug\",\n"
       "    \"command\": \"c++ ../../foo/dep.cc    "
+      "-fmodule-map-file=../../foo/foo.modulemap "
       "-fmodule-file=module=withmodules/obj/foo/module.foo.pcm   -o  "
       "withmodules/obj/foo/dep.dep.o\"\n"
       "  }\n"

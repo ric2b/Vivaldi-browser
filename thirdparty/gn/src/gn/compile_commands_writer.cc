@@ -101,13 +101,12 @@ void SetupCompileFlags(const Target* target,
                                           target, &ConfigValues::include_dirs,
                                           IncludeWriter(path_output));
 
-  std::vector<ClangModuleDep> module_dep_info =
+  std::set<ClangModuleDep> module_dep_info =
       GetModuleDepsInformation(target, resolved);
   if (!module_dep_info.empty()) {
     std::ostringstream module_deps_out;
     for (const auto& module_dep : module_dep_info) {
-      module_deps_out << " -fmodule-file=" << module_dep.module_name << "=";
-      path_output.WriteFile(module_deps_out, module_dep.pcm);
+      module_dep.Write(module_deps_out, path_output);
     }
     base::EscapeJSONString(module_deps_out.str(), false,
                            &flags.clang_module_deps);
@@ -115,9 +114,7 @@ void SetupCompileFlags(const Target* target,
     std::ostringstream module_deps_no_self_out;
     for (const auto& module_dep : module_dep_info) {
       if (!module_dep.is_self) {
-        module_deps_no_self_out << " -fmodule-file=" << module_dep.module_name
-                                << "=";
-        path_output.WriteFile(module_deps_no_self_out, module_dep.pcm);
+        module_dep.Write(module_deps_no_self_out, path_output);
       }
     }
     base::EscapeJSONString(module_deps_no_self_out.str(), false,
@@ -225,6 +222,8 @@ void WriteCommand(const Target* target,
     } else if (range.type == &CSubstitutionCFlagsObjCc) {
       if (source_type == SourceFile::SOURCE_MM)
         out << flags.cflags_objcc;
+    } else if (range.type == &CSubstitutionModuleName) {
+      EscapeStringToStream(out, target->module_name(), opts);
     } else if (range.type == &SubstitutionLabel ||
                range.type == &SubstitutionLabelName ||
                range.type == &SubstitutionLabelNoToolchain ||
@@ -291,7 +290,8 @@ void OutputJSON(const BuildSettings* build_settings,
       if (source_type != SourceFile::SOURCE_CPP &&
           source_type != SourceFile::SOURCE_C &&
           source_type != SourceFile::SOURCE_M &&
-          source_type != SourceFile::SOURCE_MM)
+          source_type != SourceFile::SOURCE_MM &&
+          source_type != SourceFile::SOURCE_MODULEMAP)
         continue;
 
       const char* tool_name = Tool::kToolNone;
