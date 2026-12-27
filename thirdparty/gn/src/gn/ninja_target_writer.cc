@@ -4,6 +4,7 @@
 
 #include "gn/ninja_target_writer.h"
 
+#include <algorithm>
 #include <sstream>
 
 #include "base/files/file_util.h"
@@ -191,6 +192,8 @@ std::string NinjaTargetWriter::RunAndWriteFile(
     CHECK(0) << "Output type of target not handled.";
   }
 
+  WritePublicInputsStampOrPhony(target, resolved, rules);
+
   if (needs_file_write) {
     // Write the ninja file.
     SourceFile ninja_file = GetNinjaFileForTarget(target);
@@ -212,6 +215,45 @@ std::string NinjaTargetWriter::RunAndWriteFile(
 
   // No separate file required, just return the rules.
   return storage.str();
+}
+
+// static
+void NinjaTargetWriter::WritePublicInputsStampOrPhony(
+    const Target* target,
+    ResolvedTargetData* resolved,
+    std::ostream& out) {
+  DCHECK(resolved);
+  if (!resolved->ExportsPublicInputs(target))
+    return;
+
+  const BuildSettings* build_settings = target->settings()->build_settings();
+  OutputFile output = GetPublicInputsOutputFile(target, build_settings);
+
+  std::vector<OutputFile> deps;
+  for (const auto& file : target->public_inputs()) {
+    deps.push_back(OutputFile(build_settings, file));
+  }
+  for (const auto& dep : target->public_deps()) {
+    if (resolved->ExportsPublicInputs(dep.ptr)) {
+      deps.push_back(GetPublicInputsOutputFile(dep.ptr, build_settings));
+    }
+  }
+
+  PathOutput path_output(build_settings->build_dir(),
+                         build_settings->root_path_utf8(), ESCAPE_NINJA);
+
+  out << "build ";
+  path_output.WriteFile(out, output);
+
+  if (build_settings->no_stamp_files()) {
+    out << ": " << BuiltinTool::kBuiltinToolPhony;
+  } else {
+    out << ": " << GetNinjaRulePrefixForToolchain(target->settings())
+        << GeneralTool::kGeneralToolStamp;
+  }
+
+  path_output.WriteFiles(out, deps);
+  out << std::endl << std::endl;
 }
 
 void NinjaTargetWriter::WriteEscapedSubstitution(const Substitution* type) {
@@ -537,6 +579,31 @@ NinjaTargetWriter::WriteInputDepsStampOrPhonyAndGetDep(
     return InputDeps{};  // No input dependencies.
 
   InputDeps deps;
+  // Inherited public_inputs target dependencies.
+  std::vector<OutputFile> public_inputs_deps;
+  if (!target_->public_inputs().empty()) {
+    public_inputs_deps.push_back(
+        GetPublicInputsOutputFile(target_, settings_->build_settings()));
+  }
+  for (const auto& pair : target_->public_deps()) {
+    if (resolved().ExportsPublicInputs(pair.ptr)) {
+      public_inputs_deps.push_back(
+          GetPublicInputsOutputFile(pair.ptr, settings_->build_settings()));
+    }
+  }
+  for (const auto& pair : target_->private_deps()) {
+    if (resolved().ExportsPublicInputs(pair.ptr)) {
+      public_inputs_deps.push_back(
+          GetPublicInputsOutputFile(pair.ptr, settings_->build_settings()));
+    }
+  }
+  std::sort(public_inputs_deps.begin(), public_inputs_deps.end());
+  public_inputs_deps.erase(
+      std::unique(public_inputs_deps.begin(), public_inputs_deps.end()),
+      public_inputs_deps.end());
+  deps.implicit.insert(deps.implicit.end(), public_inputs_deps.begin(),
+                       public_inputs_deps.end());
+
   // File input deps.
   for (const SourceFile* source : input_deps_sources)
     deps.order_only.push_back(OutputFile(settings_->build_settings(), *source));
@@ -583,17 +650,14 @@ NinjaTargetWriter::WriteInputDepsStampOrPhonyAndGetDep(
   if (settings_->build_settings()->no_stamp_files()) {
     // Make a phony target. We don't need to worry about an empty phony target,
     // as we would return early if there were no inputs.
-    input_stamp_or_phony =
-        GetBuildDirForTargetAsOutputFile(target_, BuildDirType::PHONY);
-    input_stamp_or_phony.value().append(target_->label().name());
-    input_stamp_or_phony.value().append(".inputdeps");
+    input_stamp_or_phony = GetOutputFile(*target_, BuildDirType::PHONY,
+                                         target_->label().name(), ".inputdeps");
     tool = BuiltinTool::kBuiltinToolPhony;
   } else {
     // Make a stamp file.
     input_stamp_or_phony =
-        GetBuildDirForTargetAsOutputFile(target_, BuildDirType::OBJ);
-    input_stamp_or_phony.value().append(target_->label().name());
-    input_stamp_or_phony.value().append(".inputdeps.stamp");
+        GetOutputFile(*target_, BuildDirType::OBJ, target_->label().name(),
+                      ".inputdeps.stamp");
 
     tool = GetNinjaRulePrefixForToolchain(settings_) +
            GeneralTool::kGeneralToolStamp;
@@ -619,6 +683,22 @@ NinjaTargetWriter::WriteInputDepsStampOrPhonyAndGetDep(
 void NinjaTargetWriter::WriteStampOrPhonyForTarget(
     const std::vector<OutputFile>& files,
     const std::vector<OutputFile>& order_only_deps) {
+  // Add dependency outputs of public_deps to this target's stamp or phony
+  // target to propagate public dependencies transitively. This allows
+  // dependents of this target to implicitly depend on the public_deps without
+  // listing them all directly on their build lines, preventing inflation of
+  // implicit inputs.
+  std::vector<OutputFile> all_files = files;
+  for (const auto& pair : target_->public_deps()) {
+    if (pair.ptr->has_dependency_output() && !pair.ptr->IsDataOnly()) {
+      OutputFile dep_out = pair.ptr->dependency_output();
+      if (std::find(all_files.begin(), all_files.end(), dep_out) ==
+          all_files.end()) {
+        all_files.push_back(dep_out);
+      }
+    }
+  }
+
   // We should have already discerned whether this target is a stamp or a phony.
   // If there's a dependency_output_file, it should be a stamp. Else is a phony
   // or omitted phony (in which case, we don't write it).
@@ -651,12 +731,12 @@ void NinjaTargetWriter::WriteStampOrPhonyForTarget(
   } else {
     // This is the omitted phony case. We should not get here if there were any
     // dependencies, so ensure that none got added.
-    CHECK(files.empty());
+    CHECK(all_files.empty());
     CHECK(order_only_deps.empty());
     return;
   }
 
-  path_output_.WriteFiles(out_, files);
+  path_output_.WriteFiles(out_, all_files);
 
   if (!order_only_deps.empty()) {
     out_ << " ||";

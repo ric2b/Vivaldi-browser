@@ -413,7 +413,7 @@ bool VisualStudioWriter::WriteProjectFiles(const Target* target,
   }
 
   SourceFile target_file =
-      GetBuildDirForTargetAsSourceDir(target, BuildDirType::OBJ)
+      GetSourceDir(*target, BuildDirType::OBJ)
           .ResolveRelativeFile(Value(nullptr, project_name + ".vcxproj"), err);
   if (target_file.is_null())
     return false;
@@ -459,9 +459,9 @@ bool VisualStudioWriter::WriteProjectFileContents(
     const std::string& ninja_executable,
     SourceFileCompileTypePairs* source_types,
     Err* err) {
-  PathOutput path_output(
-      GetBuildDirForTargetAsSourceDir(target, BuildDirType::OBJ),
-      build_settings_->root_path_utf8(), EscapingMode::ESCAPE_NONE);
+  PathOutput path_output(GetSourceDir(*target, BuildDirType::OBJ),
+                         build_settings_->root_path_utf8(),
+                         EscapingMode::ESCAPE_NONE);
 
   out << "<?xml version=\"1.0\" encoding=\"utf-8\"?>" << std::endl;
   XmlElementWriter project(
@@ -640,11 +640,11 @@ bool VisualStudioWriter::WriteProjectFileContents(
         compile_type = "CustomBuild";
         std::unique_ptr<XmlElementWriter> build = group->SubElement(
             compile_type, "Include", SourceFileWriter(path_output, file));
-        build->SubElement("Command")->Text("call " + ninja_exe +
-                                           " -C $(OutDir) " + ninja_extra_args +
-                                           " " + tool_outputs[0].value());
-        build->SubElement("Outputs")->Text("$(OutDir)" +
-                                           tool_outputs[0].value());
+        build->SubElement("Command")->Text(
+            "call " + ninja_exe + " -C $(OutDir) " + ninja_extra_args + " " +
+            std::string(tool_outputs[0].value()));
+        build->SubElement("Outputs")->Text(
+            "$(OutDir)" + std::string(tool_outputs[0].value()));
       } else {
         compile_type = "None";
         group->SubElement(compile_type, "Include",
@@ -704,9 +704,9 @@ void VisualStudioWriter::WriteFiltersFileContents(
     // File paths are relative to vcxproj files which are generated to out dirs.
     // Filters tree structure need to reflect source directories and be relative
     // to target file. We need two path outputs then.
-    PathOutput file_path_output(
-        GetBuildDirForTargetAsSourceDir(target, BuildDirType::OBJ),
-        build_settings_->root_path_utf8(), EscapingMode::ESCAPE_NONE);
+    PathOutput file_path_output(GetSourceDir(*target, BuildDirType::OBJ),
+                                build_settings_->root_path_utf8(),
+                                EscapingMode::ESCAPE_NONE);
     PathOutput filter_path_output(target->label().dir(),
                                   build_settings_->root_path_utf8(),
                                   EscapingMode::ESCAPE_NONE);

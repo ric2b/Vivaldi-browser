@@ -331,10 +331,29 @@ void ResolvedTargetData::ComputeOrderOnlyDeps(TargetInfo* info) const {
   } else if (target->has_dependency_output()) {
     OutputFile dep_output = target->dependency_output();
     if (target->output_type() == Target::SOURCE_SET) {
-      dep_output.value().append(".linkdeps");
+      std::string path(dep_output.value());
+      path.append(".linkdeps");
+      dep_output = OutputFile(std::move(path));
     }
     all_order_only_deps.push_back(dep_output);
   }
 
   info->order_only_deps = all_order_only_deps.release();
+}
+
+bool ResolvedTargetData::ComputeExportsPublicInputs(
+    const TargetInfo* info) const {
+  const Target* target = info->target;
+
+  if (!target->public_inputs().empty()) {
+    return true;
+  }
+
+  for (const auto& dep : target->public_deps()) {
+    if (ExportsPublicInputs(dep.ptr)) {
+      return true;
+    }
+  }
+
+  return false;
 }

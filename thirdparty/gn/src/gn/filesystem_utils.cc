@@ -177,15 +177,14 @@ bool FilesystemStringsEqual(const base::FilePath::StringType& a,
 // other generated sources and outputs.
 void AppendFixedAbsolutePathSuffix(const BuildSettings* build_settings,
                                    const SourceDir& source_dir,
-                                   OutputFile* result) {
+                                   std::string* result) {
   const std::string& build_dir = build_settings->build_dir().value();
 
   if (source_dir.value().starts_with(build_dir)) {
-    size_t build_dir_size = build_dir.size();
-    result->value().append(&source_dir.value()[build_dir_size],
-                           source_dir.value().size() - build_dir_size);
+    result->append(
+        std::string_view(source_dir.value()).substr(build_dir.size()));
   } else {
-    result->value().append("ABS_PATH");
+    result->append("ABS_PATH");
 #if defined(OS_WIN)
     // Windows absolute path contains ':' after drive letter. Remove it to
     // avoid inserting ':' in the middle of path (eg. "ABS_PATH/C:/").
@@ -196,7 +195,7 @@ void AppendFixedAbsolutePathSuffix(const BuildSettings* build_settings,
 #else
     const std::string& src_dir_value = source_dir.value();
 #endif
-    result->value().append(src_dir_value);
+    result->append(src_dir_value);
   }
 }
 
@@ -230,8 +229,8 @@ base::FilePath UTF8ToFilePath(std::string_view sp) {
 #endif
 }
 
-size_t FindExtensionOffset(const std::string& path) {
-  for (int i = static_cast<int>(path.size()); i >= 0; i--) {
+size_t FindExtensionOffset(std::string_view path) {
+  for (int i = static_cast<int>(path.size()) - 1; i >= 0; i--) {
     if (IsSlash(path[i]))
       break;
     if (path[i] == '.')
@@ -1067,39 +1066,39 @@ BuildDirContext::BuildDirContext(const BuildSettings* in_build_settings,
       toolchain_label(in_toolchain_label),
       is_default_toolchain(in_is_default_toolchain) {}
 
-SourceDir GetBuildDirAsSourceDir(const BuildDirContext& context,
-                                 BuildDirType type) {
-  return GetBuildDirAsOutputFile(context, type)
-      .AsSourceDir(context.build_settings);
+SourceDir GetSourceDir(const BuildDirContext& context, BuildDirType type) {
+  return SourceDir(context.build_settings->build_dir().value() +
+                   GetBuildDir(context, type));
 }
 
-OutputFile GetBuildDirAsOutputFile(const BuildDirContext& context,
-                                   BuildDirType type) {
-  OutputFile result(GetOutputSubdirName(context.toolchain_label,
-                                        context.is_default_toolchain));
-  DCHECK(result.value().empty() || result.value().back() == '/');
+std::string GetBuildDir(const BuildDirContext& context, BuildDirType type) {
+  std::string result(GetOutputSubdirName(context.toolchain_label,
+                                         context.is_default_toolchain));
+  DCHECK(result.empty() || result.back() == '/');
 
   if (type == BuildDirType::GEN)
-    result.value().append("gen/");
+    result.append("gen/");
   else if (type == BuildDirType::OBJ)
-    result.value().append("obj/");
+    result.append("obj/");
   else if (type == BuildDirType::PHONY)
-    result.value().append("phony/");
+    result.append("phony/");
   return result;
 }
 
-SourceDir GetSubBuildDirAsSourceDir(const BuildDirContext& context,
-                                    const SourceDir& source_dir,
-                                    BuildDirType type) {
-  return GetSubBuildDirAsOutputFile(context, source_dir, type)
-      .AsSourceDir(context.build_settings);
+SourceDir GetSourceDir(const BuildDirContext& context,
+                       const SourceDir& source_dir,
+                       BuildDirType type) {
+  std::string path = context.build_settings->build_dir().value();
+  path.append(GetBuildDir(context, source_dir, type));
+  NormalizePath(&path);
+  return SourceDir(std::move(path));
 }
 
-OutputFile GetSubBuildDirAsOutputFile(const BuildDirContext& context,
-                                      const SourceDir& source_dir,
-                                      BuildDirType type) {
+std::string GetBuildDir(const BuildDirContext& context,
+                        const SourceDir& source_dir,
+                        BuildDirType type) {
   DCHECK(type != BuildDirType::TOOLCHAIN_ROOT);
-  OutputFile result = GetBuildDirAsOutputFile(context, type);
+  std::string result_path(GetBuildDir(context, type));
 
   if (source_dir.is_source_absolute()) {
     std::string_view build_dir = context.build_settings->build_dir().value();
@@ -1112,38 +1111,33 @@ OutputFile GetSubBuildDirAsOutputFile(const BuildDirContext& context,
       // it with `BUILD_DIR`. This will create results like `obj/BUILD_DIR/gen`
       // or `toolchain2/obj/BUILD_DIR/toolchain1/gen` which look surprising,
       // but guarantee unicity.
-      result.value().append("BUILD_DIR/");
-      result.value().append(source_dir_path.substr(build_dir.size()));
+      result_path.append("BUILD_DIR/");
+      result_path.append(source_dir_path.substr(build_dir.size()));
 
     } else {
       // The source dir is source-absolute, so we trim off the two leading
       // slashes to append to the toolchain object directory.
-      result.value().append(&source_dir.value()[2],
-                            source_dir.value().size() - 2);
+      result_path.append(std::string_view(&source_dir.value()[2],
+                                          source_dir.value().size() - 2));
     }
   } else {
     // System-absolute.
-    AppendFixedAbsolutePathSuffix(context.build_settings, source_dir, &result);
+    AppendFixedAbsolutePathSuffix(context.build_settings, source_dir,
+                                  &result_path);
   }
-  return result;
+  return result_path;
 }
 
-SourceDir GetBuildDirForTargetAsSourceDir(const Target* target,
-                                          BuildDirType type) {
-  return GetSubBuildDirAsSourceDir(BuildDirContext(target),
-                                   target->label().dir(), type);
+SourceDir GetSourceDir(const Target& target, BuildDirType type) {
+  return GetSourceDir(BuildDirContext(&target), target.label().dir(), type);
 }
 
-OutputFile GetBuildDirForTargetAsOutputFile(const Target* target,
-                                            BuildDirType type) {
-  return GetSubBuildDirAsOutputFile(BuildDirContext(target),
-                                    target->label().dir(), type);
+std::string GetBuildDir(const Target& target, BuildDirType type) {
+  return GetBuildDir(BuildDirContext(&target), target.label().dir(), type);
 }
 
-SourceDir GetScopeCurrentBuildDirAsSourceDir(const Scope* scope,
-                                             BuildDirType type) {
+SourceDir GetSourceDir(const Scope& scope, BuildDirType type) {
   if (type == BuildDirType::TOOLCHAIN_ROOT)
-    return GetBuildDirAsSourceDir(BuildDirContext(scope), type);
-  return GetSubBuildDirAsSourceDir(BuildDirContext(scope),
-                                   scope->GetSourceDir(), type);
+    return GetSourceDir(BuildDirContext(&scope), type);
+  return GetSourceDir(BuildDirContext(&scope), scope.GetSourceDir(), type);
 }

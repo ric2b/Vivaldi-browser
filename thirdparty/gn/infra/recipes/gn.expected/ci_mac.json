@@ -310,7 +310,9 @@
       "[START_DIR]/gn/build/gen.py",
       "-d",
       "--use-asan",
-      "--use-ubsan"
+      "--use-ubsan",
+      "--out-path",
+      "[START_DIR]/gn/out/Default"
     ],
     "cwd": "[START_DIR]/gn",
     "env": {
@@ -341,7 +343,9 @@
     "cmd": [
       "[START_DIR]/cipd/ninja",
       "-C",
-      "[START_DIR]/gn/out"
+      "[START_DIR]/gn/out/Default",
+      "gn",
+      "gn_unittests"
     ],
     "cwd": "[START_DIR]/gn",
     "env": {
@@ -370,7 +374,7 @@
   },
   {
     "cmd": [
-      "[START_DIR]/gn/out/gn_unittests"
+      "[START_DIR]/gn/out/Default/gn_unittests"
     ],
     "cwd": "[START_DIR]/gn",
     "env": {
@@ -393,6 +397,38 @@
       }
     },
     "name": "debug.mac-amd64.test",
+    "~followup_annotations": [
+      "@@@STEP_NEST_LEVEL@2@@@"
+    ]
+  },
+  {
+    "cmd": [
+      "[START_DIR]/cipd/ninja",
+      "-C",
+      "[START_DIR]/gn/out/Default",
+      "run_integration_tests"
+    ],
+    "cwd": "[START_DIR]/gn",
+    "env": {
+      "AR": "[START_DIR]/cipd/bin/llvm-ar",
+      "CC": "[START_DIR]/cipd/bin/clang",
+      "CFLAGS": "--target=x86_64-apple-darwin --sysroot=/some/xcode/path -nostdinc++ -cxx-isystem [CACHE]/macos_sdk/XCode.app/include/c++/v1",
+      "CXX": "[START_DIR]/cipd/bin/clang++",
+      "LDFLAGS": "--target=x86_64-apple-darwin --sysroot=/some/xcode/path"
+    },
+    "luci_context": {
+      "realm": {
+        "name": "gn:ci"
+      },
+      "resultdb": {
+        "current_invocation": {
+          "name": "invocations/build:8945511751514863184",
+          "update_token": "token"
+        },
+        "hostname": "rdbhost"
+      }
+    },
+    "name": "debug.mac-amd64.integration tests",
     "~followup_annotations": [
       "@@@STEP_NEST_LEVEL@2@@@"
     ]
@@ -468,7 +504,9 @@
       "-u",
       "[START_DIR]/gn/build/gen.py",
       "--use-lto",
-      "--use-icf"
+      "--use-icf",
+      "--out-path",
+      "[START_DIR]/gn/out/Default"
     ],
     "cwd": "[START_DIR]/gn",
     "env": {
@@ -499,7 +537,9 @@
     "cmd": [
       "[START_DIR]/cipd/ninja",
       "-C",
-      "[START_DIR]/gn/out"
+      "[START_DIR]/gn/out/Default",
+      "gn",
+      "gn_unittests"
     ],
     "cwd": "[START_DIR]/gn",
     "env": {
@@ -528,7 +568,7 @@
   },
   {
     "cmd": [
-      "[START_DIR]/gn/out/gn_unittests"
+      "[START_DIR]/gn/out/Default/gn_unittests"
     ],
     "cwd": "[START_DIR]/gn",
     "env": {
@@ -556,6 +596,38 @@
     ]
   },
   {
+    "cmd": [
+      "[START_DIR]/cipd/ninja",
+      "-C",
+      "[START_DIR]/gn/out/Default",
+      "run_integration_tests"
+    ],
+    "cwd": "[START_DIR]/gn",
+    "env": {
+      "AR": "[START_DIR]/cipd/bin/llvm-ar",
+      "CC": "[START_DIR]/cipd/bin/clang",
+      "CFLAGS": "--target=x86_64-apple-darwin --sysroot=/some/xcode/path -nostdinc++ -cxx-isystem [CACHE]/macos_sdk/XCode.app/include/c++/v1",
+      "CXX": "[START_DIR]/cipd/bin/clang++",
+      "LDFLAGS": "--target=x86_64-apple-darwin --sysroot=/some/xcode/path"
+    },
+    "luci_context": {
+      "realm": {
+        "name": "gn:ci"
+      },
+      "resultdb": {
+        "current_invocation": {
+          "name": "invocations/build:8945511751514863184",
+          "update_token": "token"
+        },
+        "hostname": "rdbhost"
+      }
+    },
+    "name": "release.mac-amd64.integration tests",
+    "~followup_annotations": [
+      "@@@STEP_NEST_LEVEL@2@@@"
+    ]
+  },
+  {
     "cmd": [],
     "name": "release.mac-amd64.upload",
     "~followup_annotations": [
@@ -567,7 +639,7 @@
       "cipd",
       "pkg-build",
       "-pkg-def",
-      "{\"data\": [{\"file\": \"gn\"}, {\"version_file\": \".versions/gn.cipd_version\"}], \"install_mode\": \"copy\", \"package\": \"gn/gn/mac-amd64\", \"root\": \"[START_DIR]/gn/out\"}",
+      "{\"data\": [{\"file\": \"gn\"}, {\"version_file\": \".versions/gn.cipd_version\"}], \"install_mode\": \"copy\", \"package\": \"gn/gn/mac-amd64\", \"root\": \"[START_DIR]/gn/out/Default\"}",
       "-out",
       "[CLEANUP]/gn.cipd",
       "-hash-algo",
@@ -674,7 +746,9 @@
       "-u",
       "[START_DIR]/gn/build/gen.py",
       "--use-lto",
-      "--use-icf"
+      "--use-icf",
+      "--out-path",
+      "[START_DIR]/gn/out/Default"
     ],
     "cwd": "[START_DIR]/gn",
     "env": {
@@ -705,7 +779,9 @@
     "cmd": [
       "[START_DIR]/cipd/ninja",
       "-C",
-      "[START_DIR]/gn/out"
+      "[START_DIR]/gn/out/Default",
+      "gn",
+      "gn_unittests"
     ],
     "cwd": "[START_DIR]/gn",
     "env": {
@@ -744,7 +820,7 @@
       "cipd",
       "pkg-build",
       "-pkg-def",
-      "{\"data\": [{\"file\": \"gn\"}, {\"version_file\": \".versions/gn.cipd_version\"}], \"install_mode\": \"copy\", \"package\": \"gn/gn/mac-arm64\", \"root\": \"[START_DIR]/gn/out\"}",
+      "{\"data\": [{\"file\": \"gn\"}, {\"version_file\": \".versions/gn.cipd_version\"}], \"install_mode\": \"copy\", \"package\": \"gn/gn/mac-arm64\", \"root\": \"[START_DIR]/gn/out/Default\"}",
       "-out",
       "[CLEANUP]/gn.cipd",
       "-hash-algo",

@@ -24,11 +24,11 @@ namespace {
 // slash from the directory (SourceDirs and OutputFiles representing
 // directories will end in a trailing slash). If the directory is empty,
 // it will be replaced with a ".".
-void SetDirOrDotWithNoSlash(const std::string& dir, std::string* dest) {
-  if (!dir.empty() && dir[dir.size() - 1] == '/')
+void SetDirOrDotWithNoSlash(std::string_view dir, std::string* dest) {
+  if (!dir.empty() && dir.back() == '/')
     dest->assign(dir.data(), dir.size() - 1);
   else
-    dest->assign(dir);
+    dest->assign(dir.data(), dir.size());
 
   if (dest->empty())
     dest->push_back('.');
@@ -368,10 +368,10 @@ std::string SubstitutionWriter::GetSourceSubstitution(
                       SourceDir("//"),
                       settings->build_settings()->root_path_utf8());
   } else if (type == &SubstitutionSourceGenDir) {
-    to_rebase = DirectoryWithNoLastSlash(GetSubBuildDirAsSourceDir(
+    to_rebase = DirectoryWithNoLastSlash(GetSourceDir(
         BuildDirContext(settings), source.GetDir(), BuildDirType::GEN));
   } else if (type == &SubstitutionSourceOutDir) {
-    to_rebase = DirectoryWithNoLastSlash(GetSubBuildDirAsSourceDir(
+    to_rebase = DirectoryWithNoLastSlash(GetSourceDir(
         BuildDirContext(settings), source.GetDir(), BuildDirType::OBJ));
   } else if (type == &SubstitutionSourceTargetRelative) {
     if (target) {
@@ -442,20 +442,14 @@ bool SubstitutionWriter::GetTargetSubstitution(const Target* target,
     *result = target->label().GetUserVisibleName(false);
   } else if (type == &SubstitutionRootGenDir) {
     SetDirOrDotWithNoSlash(
-        GetBuildDirAsOutputFile(BuildDirContext(target), BuildDirType::GEN)
-            .value(),
-        result);
+        GetBuildDir(BuildDirContext(target), BuildDirType::GEN), result);
   } else if (type == &SubstitutionRootOutDir) {
     SetDirOrDotWithNoSlash(
         target->settings()->toolchain_output_subdir().value(), result);
   } else if (type == &SubstitutionTargetGenDir) {
-    SetDirOrDotWithNoSlash(
-        GetBuildDirForTargetAsOutputFile(target, BuildDirType::GEN).value(),
-        result);
+    SetDirOrDotWithNoSlash(GetBuildDir(*target, BuildDirType::GEN), result);
   } else if (type == &SubstitutionTargetOutDir) {
-    SetDirOrDotWithNoSlash(
-        GetBuildDirForTargetAsOutputFile(target, BuildDirType::OBJ).value(),
-        result);
+    SetDirOrDotWithNoSlash(GetBuildDir(*target, BuildDirType::OBJ), result);
   } else if (type == &SubstitutionTargetOutputName) {
     *result = target->GetComputedOutputName();
   } else {
@@ -478,16 +472,16 @@ OutputFile SubstitutionWriter::ApplyPatternToCompilerAsOutputFile(
     const Target* target,
     const SourceFile& source,
     const SubstitutionPattern& pattern) {
-  OutputFile result;
+  std::string result_path;
   for (const auto& subrange : pattern.ranges()) {
     if (subrange.type == &SubstitutionLiteral) {
-      result.value().append(subrange.literal);
+      result_path.append(subrange.literal);
     } else {
-      result.value().append(
+      result_path.append(
           GetCompilerSubstitution(target, source, subrange.type));
     }
   }
-  return result;
+  return OutputFile(result_path);
 }
 
 // static
@@ -521,15 +515,15 @@ OutputFile SubstitutionWriter::ApplyPatternToLinkerAsOutputFile(
     const Target* target,
     const Tool* tool,
     const SubstitutionPattern& pattern) {
-  OutputFile result;
+  std::string result_path;
   for (const auto& subrange : pattern.ranges()) {
     if (subrange.type == &SubstitutionLiteral) {
-      result.value().append(subrange.literal);
+      result_path.append(subrange.literal);
     } else {
-      result.value().append(GetLinkerSubstitution(target, tool, subrange.type));
+      result_path.append(GetLinkerSubstitution(target, tool, subrange.type));
     }
   }
-  return result;
+  return OutputFile(result_path);
 }
 
 // static
@@ -559,9 +553,9 @@ std::string SubstitutionWriter::GetLinkerSubstitution(
     // path it wants), or the tool's default (which will contain further
     // expansions).
     if (target->output_dir().is_null()) {
-      return ApplyPatternToLinkerAsOutputFile(target, tool,
-                                              tool->default_output_dir())
-          .value();
+      return std::string(ApplyPatternToLinkerAsOutputFile(
+                             target, tool, tool->default_output_dir())
+                             .value());
     }
     SetDirOrDotWithNoSlash(
         RebasePath(target->output_dir().value(),

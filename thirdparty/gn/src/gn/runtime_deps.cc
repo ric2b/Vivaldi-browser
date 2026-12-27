@@ -120,7 +120,7 @@ void StreamRuntimeDeps(const Target* target, std::ostream& out) {
   // The initial target is not considered a data dependency so that actions's
   // outputs (if the current target is an action) are not automatically
   // considered data deps.
-  auto on_file = [&out](const std::string& output_file,
+  auto on_file = [&out](std::string_view output_file,
                         const Target* target) -> void {
     out << output_file << std::endl;
   };
@@ -183,17 +183,20 @@ bool CollectRuntimeDepsFromFlag(const BuildSettings* build_settings,
       // Force the first output for shared-library-type linker outputs since
       // the dependency output files might not be the main output.
       CHECK(!target->computed_outputs().empty());
-      output_file.emplace(target->computed_outputs()[0].value() + extension);
+      std::string path(target->computed_outputs()[0].value());
+      path.append(extension);
+      output_file = OutputFile(std::move(path));
     } else if (target->has_dependency_output_file()) {
-      output_file.emplace(target->dependency_output_file().value() + extension);
+      std::string path(target->dependency_output_file().value());
+      path.append(extension);
+      output_file = OutputFile(std::move(path));
     } else {
       // If there is no dependency_output_file, this target's dependency output
       // is either a phony alias or was elided entirely (due to lack of real
       // inputs). In either case, there is no file to add an additional
       // extension to, so we should compute our own name in the OBJ BuildDir.
-      output_file = GetBuildDirForTargetAsOutputFile(target, BuildDirType::OBJ);
-      output_file->value().append(target->GetComputedOutputName());
-      output_file->value().append(extension);
+      output_file = GetOutputFile(*target, BuildDirType::OBJ,
+                                  target->GetComputedOutputName(), extension);
     }
     if (output_file)
       files_to_write->emplace_back(*output_file, target);
@@ -292,8 +295,7 @@ RuntimeDepsVector ComputeRuntimeDeps(const Target* target) {
   RuntimeDepsVector result;
   std::unordered_map<const Target*, bool> seen_targets;
 
-  auto on_file = [&result](const std::string& output_file,
-                           const Target* target) {
+  auto on_file = [&result](std::string_view output_file, const Target* target) {
     result.emplace_back(OutputFile(output_file), target);
   };
   // The initial target is not considered a data dependency so that actions's

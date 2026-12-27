@@ -137,6 +137,22 @@ std::optional<std::string> FindArgValue(const char* arg,
   return std::nullopt;
 }
 
+std::vector<std::string> FindAllArgValues(
+    const char* arg,
+    const std::vector<std::string>& args) {
+  std::vector<std::string> values;
+  for (auto it = args.begin(); it != args.end(); ++it) {
+    if (*it == arg) {
+      ++it;
+      if (it == args.end()) {
+        break;
+      }
+      values.push_back(*it);
+    }
+  }
+  return values;
+}
+
 std::optional<std::string> FindArgValueAfterPrefix(
     const std::string& prefix,
     const std::vector<std::string>& args) {
@@ -172,7 +188,10 @@ void AddTarget(const BuildSettings* build_settings,
   }
 
   auto compiler_args = ExtractCompilerArgs(target);
-  auto compiler_target = FindArgValue("--target", compiler_args);
+  auto compiler_target = FindArgValueAfterPrefix("--target=", compiler_args);
+  if (!compiler_target.has_value()) {
+    compiler_target = FindArgValue("--target", compiler_args);
+  }
   auto crate_deps = GetRustDeps(target);
 
   // Add all dependencies of this crate, before this crate.
@@ -189,8 +208,7 @@ void AddTarget(const BuildSettings* build_settings,
   SourceFile crate_root = target->rust_values().crate_root();
   std::string crate_label = target->label().GetUserVisibleName(false);
 
-  auto edition =
-      FindArgValueAfterPrefix(std::string("--edition="), compiler_args);
+  auto edition = FindArgValueAfterPrefix("--edition=", compiler_args);
   if (!edition.has_value()) {
     edition = FindArgValue("--edition", compiler_args);
   }
@@ -205,8 +223,7 @@ void AddTarget(const BuildSettings* build_settings,
   // Unfortunately this doesn't help if the buildfile author places unrelated
   // generated sources for multiple crates in the same directory, but that's
   // impossible to solve anyway.
-  auto gen_dir = GetBuildDirForTargetAsSourceDir(target, BuildDirType::GEN)
-                     .Resolve(source_root, false);
+  auto gen_dir = GetSourceDir(*target, BuildDirType::GEN).Resolve(source_root, false);
   std::vector<SourceDir> include_dirs;
   for (const SourceFile& source : target->sources()) {
     if (gen_dir.IsParent(source.Resolve(source_root, false))) {
@@ -228,8 +245,10 @@ void AddTarget(const BuildSettings* build_settings,
   if (compiler_target.has_value())
     crate.SetCompilerTarget(compiler_target.value());
 
-  ConfigList cfgs =
-      FindAllArgValuesAfterPrefix(std::string("--cfg="), compiler_args);
+  ConfigList cfgs = FindAllArgValuesAfterPrefix("--cfg=", compiler_args);
+  auto exact_cfgs = FindAllArgValues("--cfg", compiler_args);
+  cfgs.insert(cfgs.end(), std::make_move_iterator(exact_cfgs.begin()),
+              std::make_move_iterator(exact_cfgs.end()));
 
   crate.AddConfigItem("test");
   crate.AddConfigItem("debug_assertions");

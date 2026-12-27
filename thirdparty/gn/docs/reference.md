@@ -164,6 +164,7 @@
     *   [public: [file list] Declare public header files for a target.](#var_public)
     *   [public_configs: [label list] Configs applied to dependents.](#var_public_configs)
     *   [public_deps: [label list] Declare public dependencies.](#var_public_deps)
+    *   [public_inputs: [file list] Declare public inputs.](#var_public_inputs)
     *   [rebase: [boolean] Rebase collected metadata as files.](#var_rebase)
     *   [response_file_contents: [string list] Contents of .rsp file for actions.](#var_response_file_contents)
     *   [rustflags: [string list] Flags passed to the Rust compiler.](#var_rustflags)
@@ -703,7 +704,7 @@
       Shows defines set for the //base:base target, annotated by where
       each one was set from.
 ```
-### <a name="cmd_format"></a>**gn format [\--dump-tree] (\--stdin | &lt;list of build_files...&gt;)**&nbsp;[Back to Top](#gn-reference)
+### <a name="cmd_format"></a>**gn format [\--dump-tree] [\--format-width=WIDTH] (\--stdin | &lt;list of build_files...&gt;)**&nbsp;[Back to Top](#gn-reference)
 
 ```
   Formats .gn file to a standard format.
@@ -728,6 +729,10 @@
       - Exit code 0: successful format, matches on disk.
       - Exit code 1: general failure (parse error, etc.)
       - Exit code 2: successful format, but differs from on disk.
+
+  --format-width=WIDTH
+      Override the default format width. WIDTH must be a strictly positive
+      integer.
 
   --dump-tree[=( text | json )]
       Dumps the parse tree to stdout and does not update the file or print
@@ -1409,6 +1414,7 @@
   * A module name (usually the same as the label)
   * A file path relative to the build directory
   * An absolute file path (eg. "//foo/bar.txt")
+  * A file path relative to the include directories of the includer target (treated as a #include)
 
   Eg. gn suggest out_dir path/to/target.cc=foo/bar.h
 
@@ -7064,6 +7070,12 @@
       publicly depends on (directly or indirectly) are propagated up the
       dependency tree to dependents for linking.
 
+    - For non-binary targets (like actions, groups, etc.), their dependency
+      outputs (stamp or phony targets) will transitively depend on the
+      dependency outputs of their public_deps. This ensures that dependents
+      of the current target will also implicitly depend on the outputs of the
+      public_deps.
+
   See also "gn help public_configs".
 ```
 
@@ -7095,6 +7107,43 @@
     deps = [ ":super_secret_implementation_details" ]
     public_deps = [ ":c" ]
   }
+```
+### <a name="var_public_inputs"></a>**public_inputs**: Declare public inputs.&nbsp;[Back to Top](#gn-reference)
+
+```
+  Inputs to a target that should be treated as implicit inputs of any dependent
+  targets.
+
+  If target A declares public_inputs and target B depends on A (either via
+  deps or public_deps), B will inherit A's public_inputs.
+
+  If target B depends on A via public_deps, B's public_inputs will also
+  propagate to any targets depending on B.
+
+  This is particularly useful for actions that generate source code which
+  contain implicit imports/includes of the files declared in public_inputs.
+  Dependent targets will automatically inherit these dependencies and trigger
+  rebuilds when the public inputs change.
+
+  See also "inputs" and "public_deps".
+
+  Example
+
+    action("A") {
+      ...
+      public_inputs = [ "a.in" ]
+    }
+
+    action("B") {
+      ...
+      deps = [ ":A" ]  # B inherits "a.in" as an implicit input
+    }
+
+    action("C") {
+      ...
+      public_deps = [ ":A" ]  # C inherits "a.in", and propagates it to
+                              # C's dependents.
+    }
 ```
 ### <a name="var_rebase"></a>**rebase**: Rebase collected metadata as files.&nbsp;[Back to Top](#gn-reference)
 
@@ -8406,7 +8455,7 @@
   "gn help generated_file" for more detail.
 
   When written at target resolution time, generated_file enables GN to
-  collect and write aggregated metadata from dependents.
+  collect and write aggregated metadata from dependencies.
 
   A generated_file target can declare either 'contents' to write statically
   known contents to a file or 'data_keys' to aggregate metadata and write the
@@ -8422,19 +8471,19 @@
   generated_file aggregation targets. The 'metadata' scope must contain
   only list values since the aggregation step collects a list of these values.
 
-  During the target resolution, generated_file targets will walk their
+  During target resolution, generated_file targets will walk their
   dependencies recursively, collecting metadata based on the specified
   'data_keys'. 'data_keys' is specified as a list of strings, used by the walk
   to identify which variables in dependencies' 'metadata' scopes to collect.
 
   The walk begins with the listed dependencies of the 'generated_file' target.
   The 'metadata' scope for each dependency is inspected for matching elements
-  of the 'generated_file' target's 'data_keys' list.  If a match is found, the
+  of the 'generated_file' target's 'data_keys' list. If a match is found, the
   data from the dependent's matching key list is appended to the aggregate walk
-  list. Note that this means that if more than one walk key is specified, the
+  list. Note that this means that if more than one data key is specified, the
   data in all of them will be aggregated into one list. From there, the walk
   will then recurse into the dependencies of each target it encounters,
-  collecting the specified metadata for each.
+  collecting the specified metadata for each in postorder (leaves first).
 
   For example:
 
@@ -8461,17 +8510,17 @@
       deps = [ ":a" ]
     }
 
-  The above will produce the following file data:
+  The above will produce the following file data (in postorder traversal):
 
+    baz.cpp
     foo.cpp
     bar.cpp
-    baz.cpp
 
-  The dependency walk can be limited by using the 'walk_keys'. This is a list of
-  labels that should be included in the walk. All labels specified here should
-  also be in one of the deps lists. These keys act as barriers, where the walk
-  will only recurse into the targets listed. An empty list in all specified
-  barriers will end that portion of the walk.
+  The dependency walk can be limited by using 'walk_keys'. This specifies a
+  list of key names. If a target's 'metadata' scope contains a key matching one
+  of the 'walk_keys', traversal through that target will only recurse into the
+  target labels listed in that metadata variable, acting as a barrier. An empty
+  list in a matching barrier will stop that portion of the walk.
 
     group("a") {
       metadata = {
@@ -8505,8 +8554,8 @@
   The above will produce the following file data (note that `doom_melon.cpp` is
   not included):
 
-    foo.cpp
     bar.cpp
+    foo.cpp
 
   A common example of this sort of barrier is in builds that have host tools
   built as part of the tree, but do not want the metadata from those host tools
@@ -8824,6 +8873,7 @@
     *   --enumerate-files-with-git: Use git to list files.
     *   --error-limit: Limit the number of errors or warnings to print.
     *   --fail-on-unused-args: Treat unused build args as fatal errors.
+    *   --format-width: Set the formatting width (default is 80)
     *   --markdown: Write help output in the Markdown format.
     *   --ninja-executable: Set the Ninja executable.
     *   --nocolor: Force non-colored output.
